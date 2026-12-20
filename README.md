@@ -1,5 +1,7 @@
 # Agent Eval & Ops Harness
 
+[![CI](https://github.com/jeff841117/agent-eval-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/jeff841117/agent-eval-harness/actions/workflows/ci.yml)
+
 **在 PR 合併前，自動回答兩個問題：這個 agent 版本變好還是變差？每個月要多花多少錢？** 劣化的版本由 CI Gate 直接擋下。
 
 純 Python（FastAPI + Pydantic v2 + SQLite），不依賴 LangChain、不需要外部資料庫；預設以確定性 mock agent 執行，所有測試離線 100% 可重現。
