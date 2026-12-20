@@ -237,8 +237,8 @@ from targets.base import AgentTarget
 
 
 class MyAgent(AgentTarget):
-    version_tag = "my-agent-v2"          # 版本標籤，gate 用 latest:my-agent-v2 指定
-    model_name = "claude-opus-5-5"       # 必須在費率表裡（見 --prices）
+    version_tag = "my-agent-v2"  # 版本標籤，gate 用 latest:my-agent-v2 指定
+    model_name = "claude-opus-5-5"  # 必須在費率表裡（見 --prices）
 
     def invoke(self, request: AgentRequest) -> AgentTrace:
         # 只拿得到 case_id 與 user_input；期望答案不會傳給 agent
@@ -248,8 +248,8 @@ class MyAgent(AgentTarget):
             actual_tools=[ToolCall(name="get_order", args={"order_id": "ORD-10045"})],
             raw_output="訂單 ORD-10045 已出貨。",
             latency_ms=1840.0,
-            input_tokens=2600,       # 含快取的 input token
-            cached_tokens=1200,      # 其中以快取價計費的部分
+            input_tokens=2600,  # 含快取的 input token
+            cached_tokens=1200,  # 其中以快取價計費的部分
             output_tokens=85,
             model_name=self.model_name,
         )
@@ -301,7 +301,7 @@ target = ClaudeAgentTarget(
     tools=TOOLS,
     toolbox=toolbox,
     system=SYSTEM_PROMPT,
-    effort="medium",          # 不同 effort 可當成不同版本，讓 Gate 判斷值不值得
+    effort="medium",  # 不同 effort 可當成不同版本，讓 Gate 判斷值不值得
 )
 with EvalStore("eval_runs.sqlite3") as store:
     detail = asyncio.run(
@@ -339,7 +339,7 @@ from examples.openai_agent import OpenAIAgentTarget
 
 target = OpenAIAgentTarget(
     version_tag="openai-agent-v1",
-    model=os.environ["OPENAI_MODEL"],     # 費率表要有同名的項目
+    model=os.environ["OPENAI_MODEL"],  # 費率表要有同名的項目
     tools=[{"type": "function", "function": {"name": "get_order", "parameters": {...}}}],
     toolbox=toolbox,
 )
