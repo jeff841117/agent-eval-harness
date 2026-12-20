@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Eval &amp; Ops Harness</title>
+  <!--
+    單檔儀表板：純 HTML + Vanilla JS，樣式用 Tailwind CSS CDN、圖表用 Chart.js CDN，不需要打包。
+    由 `python -m eval_harness.cli serve` 提供，資料全部來自 eval_harness/api.py；
+    所有指標都由後端計算，這裡只負責呈現。
+  -->
+  <style>
+    /* 基本色票；Tailwind CDN 無法載入（離線）時，頁面仍維持深色、可讀。 */
+    :root {
+      color-scheme: dark;
+      --page: #0b0d10;
+      --panel: #15181d;
+      --panel-2: #1b1f26;
+      --line: rgb(255 255 255 / 0.09);
+      --ink: #eceff3;
+      --muted: #9aa3ae;
+      --good: #53c556;
+      --bad: #f2696a;
+      --warn: #fbb315;
+      --accent: #338ced;
+    }
+    html, body {
+      background: var(--page);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    }
+    [hidden] { display: none !important; }
+    .row-regressed { background: rgb(242 105 106 / 0.07); box-shadow: inset 3px 0 0 var(--bad); }
+    .row-hallucination { box-shadow: inset 3px 0 0 var(--warn); }
+    .row-fixed { box-shadow: inset 3px 0 0 var(--good); }
+    .is-loading { opacity: 0.55; transition: opacity 120ms; pointer-events: none; }
+    pre.raw { white-space: pre-wrap; word-break: break-word; }
+  </style>
+  <style type="text/tailwindcss">
+    @theme {
+      --color-page: #0b0d10;
+      --color-panel: #15181d;
+      --color-panel-2: #1b1f26;
+      --color-line: rgb(255 255 255 / 0.09);
+      --color-ink: #eceff3;
+      --color-muted: #9aa3ae;
+      --color-good: #53c556;
+      --color-bad: #f2696a;
+      --color-warn: #fbb315;
+      --color-accent: #338ced;
+      --color-accent-strong: #2370cd;
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"
+          integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j"
+          crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"
+          integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE"
+          crossorigin="anonymous"></script>
+</head>
+<body class="min-h-screen bg-page text-ink antialiased">
+  <header class="sticky top-0 z-20 border-b border-line bg-panel/90 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+      <h1 class="text-base font-semibold tracking-tight">Agent Eval &amp; Ops Harness</h1>
+      <span id="dataset-info" class="text-xs text-muted">載入中…</span>
+      <a href="/docs" target="_blank" rel="noopener"
+         class="ml-auto text-xs text-muted underline-offset-4 hover:text-ink hover:underline">API 文件</a>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl space-y-5 px-4 py-5">
+    <!-- 1. 頂部控制列 -->
+    <section aria-label="比對設定" class="rounded-xl border border-line bg-panel p-4">
+      <div class="flex flex-wrap items-end gap-3">
+        <div class="flex min-w-0 flex-[2_1_34rem] flex-wrap items-end gap-2">
+          <label class="flex min-w-[15rem] flex-1 flex-col gap-1 text-xs font-medium text-muted">
+            Baseline（基準）
+            <select id="baseline-select"
+                    class="w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-base text-ink sm:text-sm focus-visible:outline-2 focus-visible:outline-accent"></select>
+          </label>
+          <button id="swap-btn" type="button" title="交換 Baseline 與 Candidate" aria-label="交換 Baseline 與 Candidate"
+                  class="h-[38px] rounded-lg border border-line bg-panel-2 px-3 text-sm text-muted hover:bg-white/5 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">⇄</button>
+          <label class="flex min-w-[15rem] flex-1 flex-col gap-1 text-xs font-medium text-muted">
+            Candidate（候選）
+            <select id="candidate-select"
+                    class="w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-base text-ink sm:text-sm focus-visible:outline-2 focus-visible:outline-accent"></select>
+          </label>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="flex flex-col gap-1 text-xs font-medium text-muted">
+            觸發評測
+            <select id="trigger-select"
+                    class="rounded-lg border border-line bg-panel-2 px-3 py-2 text-base text-ink sm:text-sm focus-visible:outline-2 focus-visible:outline-accent"></select>
+          </label>
+          <button id="trigger-btn" type="button"
+                  class="h-[38px] rounded-lg bg-accent-strong px-4 text-sm font-semibold text-white hover:bg-accent-strong/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60">▶ 跑一次評測</button>
+        </div>
+        <div class="flex items-end gap-2">
+          <a id="export-md" download aria-disabled="true"
+             class="inline-flex h-[38px] items-center rounded-lg border border-line bg-panel-2 px-3 text-sm hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent aria-disabled:pointer-events-none aria-disabled:opacity-40">⬇ Markdown</a>
+          <a id="export-csv" download aria-disabled="true"
+             class="inline-flex h-[38px] items-center rounded-lg border border-line bg-panel-2 px-3 text-sm hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent aria-disabled:pointer-events-none aria-disabled:opacity-40">⬇ CSV</a>
+        </div>
+      </div>
+      <p id="pair-hint" class="mt-2 text-xs text-muted" hidden></p>
+      <p id="notice" role="status" aria-live="polite" class="mt-3 rounded-lg px-3 py-2 text-sm" hidden></p>
+    </section>
+
+    <section id="empty-state" hidden class="rounded-xl border border-dashed border-line bg-panel p-8 text-center">
+      <p class="text-lg font-semibold">資料庫還沒有任何評測紀錄</p>
+      <p class="mt-2 text-sm text-muted">在上方選一個版本、按「跑一次評測」；跑過兩個版本後，就能在這裡比對差異。</p>
+    </section>
+
+    <div id="dashboard" class="space-y-5" aria-busy="false">
+      <!-- 2. KPI 卡片 -->
+      <section aria-label="關鍵指標（Candidate 相對於 Baseline）">
+        <div id="kpi-grid" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"></div>
+      </section>
+
+      <!-- 3. 圖表 -->
+      <section aria-label="圖表" class="grid gap-3 lg:grid-cols-5">
+        <figure class="rounded-xl border border-line bg-panel p-4 lg:col-span-3">
+          <figcaption>
+            <h2 class="font-semibold">準確率 vs. 單次成本</h2>
+            <p class="mt-0.5 text-xs text-muted">每個點是一次 run，顏色代表版本；越往左上越準又越便宜。箭頭由 Baseline 指向 Candidate。</p>
+          </figcaption>
+          <div class="relative mt-3 h-72">
+            <canvas id="tradeoff-chart" role="img" aria-label="各次 run 的任務成功率與單次成本散佈圖"></canvas>
+            <p id="tradeoff-fallback" hidden class="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted"></p>
+          </div>
+          <details id="tradeoff-details" class="mt-3 text-sm">
+            <summary class="cursor-pointer text-xs text-muted hover:text-ink">數據表</summary>
+            <div class="relative mt-2 overflow-x-auto">
+              <table class="w-full min-w-[520px] text-left text-xs">
+                <thead class="text-muted"><tr><th class="py-1 pr-3 font-medium">版本</th><th class="py-1 pr-3 font-medium">建立時間</th><th class="py-1 pr-3 text-right font-medium">通過率</th><th class="py-1 pr-3 text-right font-medium">單次成本</th><th class="py-1 font-medium">run_id</th></tr></thead>
+                <tbody id="tradeoff-table" class="tabular-nums"></tbody>
+              </table>
+            </div>
+          </details>
+        </figure>
+        <figure class="rounded-xl border border-line bg-panel p-4 lg:col-span-2">
+          <figcaption>
+            <h2 class="font-semibold">各類別通過率</h2>
+            <p class="mt-0.5 text-xs text-muted">Baseline 與 Candidate 在四類題目的通過比例。</p>
+          </figcaption>
+          <div class="relative mt-3 h-72">
+            <canvas id="category-chart" role="img" aria-label="Baseline 與 Candidate 各類別通過率長條圖"></canvas>
+            <p id="category-fallback" hidden class="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted"></p>
+          </div>
+          <details id="category-details" class="mt-3 text-sm">
+            <summary class="cursor-pointer text-xs text-muted hover:text-ink">數據表</summary>
+            <table class="mt-2 w-full text-left text-xs">
+              <thead class="text-muted"><tr><th class="py-1 pr-3 font-medium">類別</th><th class="py-1 pr-3 text-right font-medium">Baseline</th><th class="py-1 text-right font-medium">Candidate</th></tr></thead>
+              <tbody id="category-table" class="tabular-nums"></tbody>
+            </table>
+          </details>
+        </figure>
+      </section>
+
+      <!-- 4. 逐題回歸檢視 -->
+      <section aria-labelledby="cases-title" class="rounded-xl border border-line bg-panel">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line p-4">
+          <div>
+            <h2 id="cases-title" class="font-semibold">逐題回歸檢視</h2>
+            <p class="mt-0.5 text-xs text-muted">退化與幻覺題目排在最前面；點一列可展開預期 vs. 實際的工具呼叫、Token 與失敗原因。</p>
+          </div>
+          <div id="case-filters" role="group" aria-label="依狀態篩選題目" class="flex flex-wrap gap-1.5 lg:ml-auto"></div>
+        </div>
+        <div class="relative overflow-x-auto">
+          <table class="w-full min-w-[760px] text-sm">
+            <thead class="text-left text-xs text-muted">
+              <tr class="border-b border-line">
+                <th scope="col" class="w-10 py-2 pl-4"><span class="sr-only">展開</span></th>
+                <th scope="col" class="py-2 pr-3 font-medium">狀態</th>
+                <th scope="col" class="py-2 pr-3 font-medium">題目</th>
+                <th scope="col" class="py-2 pr-3 font-medium">類別</th>
+                <th scope="col" class="py-2 pr-3 text-center font-medium">Baseline</th>
+                <th scope="col" class="py-2 pr-3 text-center font-medium">Candidate</th>
+                <th scope="col" class="py-2 pr-3 font-medium">面向變化</th>
+                <th scope="col" class="py-2 pr-3 text-right font-medium">延遲變化</th>
+                <th scope="col" class="py-2 pr-4 text-right font-medium">成本變化</th>
+              </tr>
+            </thead>
+            <tbody id="case-rows"></tbody>
+          </table>
+        </div>
+        <p id="case-empty" hidden class="p-6 text-center text-sm text-muted">這個篩選沒有任何題目。</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="mx-auto max-w-7xl px-4 pb-8 text-xs text-muted">
+    所有數字由後端（eval_harness）計算；Gate 門檻與 CLI 的 <code>gate</code> 指令相同。
+  </footer>
+
+  <script>
+    'use strict';
+
+    // ------------------------------------------------------------------
+    // API 合約：路徑與參數必須和 eval_harness/api.py 一致（tests/test_dashboard.py 會比對）
+    // ------------------------------------------------------------------
+    const enc = encodeURIComponent;
+    const qs = (params) => new URLSearchParams(params).toString();
+    const API = {
+      meta: () => '/api/meta',
+      runs: () => '/api/runs',
+      run: (id) => `/api/runs/${enc(id)}`,
+      compare: (baseline, candidate) => `/api/compare?${qs({ baseline, candidate })}`,
+      exportReport: (baseline, candidate, format) => `/api/compare/export?${qs({ baseline, candidate, format })}`,
+      trigger: () => '/api/runs/trigger',
+    };
+
+    class ApiError extends Error {
+      constructor(status, message) {
+        super(message);
+        this.status = status;
+      }
+    }
+
+    function describeError(data, status) {
+      const problem = data && typeof data === 'object' ? data.detail : data;
+      if (Array.isArray(problem)) {
+        return problem.map((d) => `${(d.loc || []).slice(1).join('.') || '參數'}：${d.msg}`).join('；');
+      }
+      if (typeof problem === 'string' && problem) return problem;
+      return `HTTP ${status}`;
+    }
+
+    async function request(method, url, body) {
+      const init = { method, headers: { Accept: 'application/json' } };
+      if (body !== undefined) {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(body);
+      }
+      let response;
+      try {
+        response = await fetch(url, init);
+      } catch (err) {
+        throw new ApiError(0, '無法連線到 API 伺服器，請確認 serve 仍在執行');
+      }
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try { data = JSON.parse(text); } catch (err) { data = text; }
+      }
+      if (!response.ok) throw new ApiError(response.status, describeError(data, response.status));
+      return data;
+    }
+
+    // ------------------------------------------------------------------
+    // 小工具：DOM 一律用 textContent 建立，資料庫內容不會被當成 HTML 執行
+    // ------------------------------------------------------------------
+    const $ = (id) => document.getElementById(id);
+
+    function h(tag, attrs, ...children) {
+      const el = document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs || {})) {
+        if (value === null || value === undefined || value === false) continue;
+        if (key === 'class') el.className = value;
+        else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+        else el.setAttribute(key, value === true ? '' : String(value));
+      }
+      for (const child of children.flat()) {
+        if (child === null || child === undefined || child === false) continue;
+        el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+      }
+      return el;
+    }
+
+    // --- format:start（tests/test_dashboard.py 會用 Node 比對這段與 Python 的格式化結果）---
+    // 與後端報告、CLI 一致：依浮點數的精確值四捨五入（toFixed），剛好一半時取偶數（同 Python）。
+    // 不用 Intl.NumberFormat：它先轉成最短十進位字串再進位，167.255 會變成 167.26，報告是 167.25。
+    function fixed(value, digits) {
+      const scaled = value * 10 ** digits;
+      const floor = Math.floor(scaled);
+      if (scaled - floor === 0.5 && floor % 2 === 0) return (floor / 10 ** digits).toFixed(digits);
+      return value.toFixed(digits);
+    }
+
+    function num(value, digits = 0) {
+      const text = fixed(Math.abs(value), digits);
+      const [whole, frac] = text.split('.');
+      const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      const negative = value < 0 && /[1-9]/.test(text);
+      return `${negative ? '-' : ''}${grouped}${frac === undefined ? '' : `.${frac}`}`;
+    }
+    // --- format:end ---
+
+    const pct = (ratio) => `${num(ratio * 100, 1)}%`;
+    const ms = (value) => `${num(value)} ms`;
+    const usd = (value, digits = 2) => `$${num(value, digits)}`;
+    const signed = (value, fmt) => `${value > 0 ? '+' : value < 0 ? '−' : '±'}${fmt(Math.abs(value))}`;
+    const when = (iso) => new Date(iso).toLocaleString('zh-TW', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+    const shortId = (runId) => runId.split('-').pop();
+
+    const CATEGORY_LABELS = {
+      tool_call: '工具呼叫', json_format: 'JSON 格式', hallucination_trap: '幻覺陷阱', edge_case: '邊界情況',
+    };
+    const DIMENSION_LABELS = { tool: '工具', format: '格式', grounding: 'grounding', latency: '延遲' };
+    const STATUS = {
+      regressed: { label: '退化', cls: 'bg-bad/15 text-bad ring-1 ring-bad/40' },
+      fixed: { label: '修好', cls: 'bg-good/15 text-good' },
+      persistent_failure: { label: '持續失敗', cls: 'bg-warn/15 text-warn' },
+      stable_pass: { label: '持續通過', cls: 'bg-white/5 text-muted' },
+      added: { label: '新增題目', cls: 'bg-accent/15 text-accent' },
+      removed: { label: '移除題目', cls: 'bg-white/5 text-muted' },
+    };
+    // 版本顏色：依版本固定指派（不依排名），與 dataviz 參考色盤的深色模式前三色一致
+    const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+    const NEUTRAL = '#8b929c';
+    const INK = '#eceff3';
+    const MUTED = '#9aa3ae';
+    const GRID = '#262a31';
+    const AXIS = '#3a3f47';
+    const SURFACE = '#15181d';
+    const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // ------------------------------------------------------------------
+    // 狀態
+    // ------------------------------------------------------------------
+    const state = {
+      meta: null,
+      runs: [],
+      baseline: null,
+      candidate: null,
+      compare: null,
+      results: { baseline: new Map(), candidate: new Map() },
+      filter: 'all',
+      expanded: new Set(),
+      charts: {},
+      loadSeq: 0,
+      busy: false,
+    };
+
+    const runById = (id) => state.runs.find((r) => r.run_id === id) || null;
+
+    function versionOrder() {
+      const known = state.meta ? state.meta.targets.map((t) => t.version) : [];
+      const others = [...new Set(state.runs.map((r) => r.version_tag))].filter((v) => !known.includes(v)).sort();
+      return [...known, ...others];
+    }
+
+    function versionColor(tag) {
+      const index = versionOrder().indexOf(tag);
+      return index >= 0 && index < SERIES.length ? SERIES[index] : NEUTRAL;
+    }
+
+    // ------------------------------------------------------------------
+    // 訊息與載入狀態
+    // ------------------------------------------------------------------
+    const NOTICE_TONES = {
+      info: 'bg-accent/10 text-ink ring-1 ring-accent/30',
+      success: 'bg-good/10 text-ink ring-1 ring-good/40',
+      error: 'bg-bad/10 text-ink ring-1 ring-bad/50',
+    };
+    const NOTICE_ICONS = { info: 'ℹ', success: '✓', error: '⚠' };
+
+    function showNotice(message, tone = 'info') {
+      const el = $('notice');
+      el.className = `mt-3 rounded-lg px-3 py-2 text-sm ${NOTICE_TONES[tone]}`;
+      el.replaceChildren(h('span', { 'aria-hidden': 'true', class: 'mr-1.5' }, NOTICE_ICONS[tone]), message);
+      el.hidden = false;
+    }
+
+    function clearNotice() {
+      $('notice').hidden = true;
+    }
+
+    function setLoading(loading) {
+      $('dashboard').classList.toggle('is-loading', loading);
+      $('dashboard').setAttribute('aria-busy', String(loading));
+    }
+
+    function setBusy(busy) {
+      state.busy = busy;
+      const button = $('trigger-btn');
+      button.disabled = busy;
+      button.textContent = busy ? '評測中…' : '▶ 跑一次評測';
+    }
+
+    // ------------------------------------------------------------------
+    // 控制列
+    // ------------------------------------------------------------------
+    function renderMeta() {
+      const { dataset, targets } = state.meta;
+      $('dataset-info').textContent = `資料集 ${dataset.name} v${dataset.version} · ${dataset.total_cases} 題`;
+      const select = $('trigger-select');
+      select.replaceChildren(...targets.map((t) => h('option', { value: t.version, title: t.summary }, t.version)));
+      select.title = targets[0] ? targets[0].summary : '';
+    }
+
+    function runLabel(run) {
+      return `${run.version_tag} · ${when(run.created_at)} · ${pct(run.pass_rate)} · ${shortId(run.run_id)}`;
+    }
+
+    function renderRunOptions() {
+      const groups = versionOrder()
+        .map((tag) => [tag, state.runs.filter((r) => r.version_tag === tag)])
+        .filter(([, runs]) => runs.length);
+      for (const [id, value] of [['baseline-select', state.baseline], ['candidate-select', state.candidate]]) {
+        const select = $(id);
+        select.replaceChildren(...groups.map(([tag, runs]) =>
+          h('optgroup', { label: tag }, runs.map((r) => h('option', { value: r.run_id }, runLabel(r))))));
+        select.disabled = state.runs.length === 0;
+        if (value) select.value = value;
+      }
+      $('swap-btn').disabled = state.runs.length < 2;
+    }
+
+    function chooseRuns(preferred = {}) {
+      const ids = new Set(state.runs.map((r) => r.run_id));
+      const url = new URLSearchParams(window.location.search);
+      const valid = (id) => (id && ids.has(id) ? id : null);
+      let baseline = valid(preferred.baseline) || valid(state.baseline) || valid(url.get('baseline'));
+      if (!baseline && state.runs.length) {
+        const first = state.meta && state.meta.targets[0] ? state.meta.targets[0].version : null;
+        const preferredRun = state.runs.find((r) => r.version_tag === first);
+        baseline = (preferredRun || state.runs[state.runs.length - 1]).run_id;
+      }
+      let candidate = valid(preferred.candidate) || valid(state.candidate) || valid(url.get('candidate'));
+      if (!candidate && state.runs.length) {
+        const other = state.runs.find((r) => r.run_id !== baseline);
+        candidate = other ? other.run_id : baseline;
+      }
+      state.baseline = baseline;
+      state.candidate = candidate;
+    }
+
+    function updateLinks() {
+      const ready = Boolean(state.baseline && state.candidate);
+      for (const [id, format] of [['export-md', 'md'], ['export-csv', 'csv']]) {
+        const link = $(id);
+        if (ready) {
+          link.href = API.exportReport(state.baseline, state.candidate, format);
+          link.removeAttribute('aria-disabled');
+        } else {
+          link.removeAttribute('href');
+          link.setAttribute('aria-disabled', 'true');
+        }
+      }
+      if (ready) {
+        const url = `${window.location.pathname}?${qs({ baseline: state.baseline, candidate: state.candidate })}`;
+        window.history.replaceState(null, '', url);
+      }
+      const hint = $('pair-hint');
+      hint.hidden = !(ready && state.baseline === state.candidate);
+      hint.textContent = 'Baseline 與 Candidate 是同一次 run：再跑另一個版本，或改選其他 run 來比較。';
+    }
+
+    // ------------------------------------------------------------------
+    // 載入資料
+    // ------------------------------------------------------------------
+    async function refreshRuns() {
+      state.runs = await request('GET', API.runs());
+    }
+
+    function indexResults(detail) {
+      return new Map(detail ? detail.results.map((r) => [r.case_id, r]) : []);
+    }
+
+    async function loadComparison() {
+      updateLinks();
+      const empty = state.runs.length === 0;
+      $('empty-state').hidden = !empty;
+      $('dashboard').hidden = empty;
+      if (empty) return;
+
+      const seq = ++state.loadSeq;
+      setLoading(true);
+      try {
+        const same = state.baseline === state.candidate;
+        const [compare, baseline, candidate] = await Promise.all([
+          request('GET', API.compare(state.baseline, state.candidate)),
+          request('GET', API.run(state.baseline)),
+          same ? Promise.resolve(null) : request('GET', API.run(state.candidate)),
+        ]);
+        if (seq !== state.loadSeq) return; // 已經換了選擇，丟棄舊結果
+        state.compare = compare;
+        state.results = { baseline: indexResults(baseline), candidate: indexResults(same ? baseline : candidate) };
+        renderAll();
+      } catch (err) {
+        if (seq === state.loadSeq) showNotice(`讀取比對結果失敗：${err.message}`, 'error');
+      } finally {
+        if (seq === state.loadSeq) setLoading(false);
+      }
+    }
+
+    function renderAll() {
+      renderKpis();
+      renderCharts();
+      renderFilters();
+      renderRows();
+    }
+
+    // ------------------------------------------------------------------
+    // KPI 卡片
+    // ------------------------------------------------------------------
+    function deltaChip(value, text, higherIsBetter) {
+      const tone = value === null ? 'na' : Math.abs(value) < 1e-9 ? 'flat' : (value > 0) === higherIsBetter ? 'good' : 'bad';
+      const styles = {
+        good: ['bg-good/15 text-good', '▲▼', '變好'],
+        bad: ['bg-bad/15 text-bad', '▲▼', '變差'],
+        flat: ['bg-white/5 text-muted', '→', '沒有變化'],
+        na: ['bg-white/5 text-muted', '?', '無法計算'],
+      };
+      const [cls, arrows, meaning] = styles[tone];
+      const arrow = arrows.length === 2 ? (value > 0 ? arrows[0] : arrows[1]) : arrows;
+      return h('span', {
+        class: `inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${cls}`,
+        title: meaning,
+      }, h('span', { 'aria-hidden': 'true' }, arrow), text, h('span', { class: 'sr-only' }, `（${meaning}）`));
+    }
+
+    function kpiCard(title, ...body) {
+      return h('article', { class: 'flex flex-col gap-2 rounded-xl border border-line bg-panel p-4' },
+        h('h3', { class: 'text-xs font-medium text-muted' }, title), ...body);
+    }
+
+    function bigValue(text) {
+      return h('p', { class: 'text-2xl font-semibold tracking-tight' }, text);
+    }
+
+    function subText(...parts) {
+      return h('p', { class: 'text-xs text-muted' }, ...parts);
+    }
+
+    function renderKpis() {
+      const { report, gate } = state.compare;
+      const b = report.baseline;
+      const c = report.candidate;
+      const costPct = report.cost_per_task_delta_pct;
+
+      const latencyRow = (label, value, delta) => h('div', { class: 'flex items-baseline justify-between gap-2' },
+        h('span', { class: 'text-xs text-muted' }, label),
+        h('span', { class: 'flex items-baseline gap-2' },
+          h('span', { class: 'text-lg font-semibold' }, ms(value)),
+          deltaChip(delta, signed(delta, (v) => num(v)) + ' ms', false)));
+
+      const failed = gate.checks.filter((check) => !check.passed);
+      const gateBadge = gate.status === 'PASS'
+        ? h('span', { class: 'inline-flex items-center gap-1.5 rounded-lg bg-good/15 px-2.5 py-1 text-lg font-bold text-good ring-1 ring-good/40' }, h('span', { 'aria-hidden': 'true' }, '✓'), 'PASS')
+        : h('span', { class: 'inline-flex items-center gap-1.5 rounded-lg bg-bad/15 px-2.5 py-1 text-lg font-bold text-bad ring-1 ring-bad/50' }, h('span', { 'aria-hidden': 'true' }, '✕'), 'BLOCKED');
+      const policy = gate.policy;
+      const gateBody = failed.length
+        ? h('ul', { class: 'space-y-1 text-xs' }, failed.map((check) =>
+          h('li', { class: 'flex gap-1.5', title: check.detail },
+            h('span', { class: 'text-bad', 'aria-hidden': 'true' }, '✕'),
+            h('span', null, h('span', { class: 'font-semibold' }, check.label), ' 未通過'))))
+        : subText(`${gate.checks.length} 項檢查全部通過`);
+
+      $('kpi-grid').replaceChildren(
+        kpiCard('任務成功率',
+          h('div', { class: 'flex flex-wrap items-baseline gap-2' }, bigValue(pct(c.pass_rate)),
+            deltaChip(report.pass_rate_delta, `${signed(report.pass_rate_delta * 100, (v) => v.toFixed(1))} pp`, true)),
+          subText(`${c.passed_cases}/${c.total_cases} 題通過 · Baseline ${pct(b.pass_rate)}`)),
+        kpiCard('平均 / P95 延遲',
+          latencyRow('平均', c.avg_latency_ms, report.avg_latency_delta_ms),
+          latencyRow('P95', c.p95_latency_ms, report.p95_latency_delta_ms),
+          subText(`Baseline 平均 ${ms(b.avg_latency_ms)} · P95 ${ms(b.p95_latency_ms)}`)),
+        kpiCard('單次任務成本',
+          h('div', { class: 'flex flex-wrap items-baseline gap-2' }, bigValue(usd(c.cost_per_task_usd, 6)),
+            deltaChip(costPct, costPct === null ? '無法計算' : `${signed(costPct, (v) => v.toFixed(1))}%`, false)),
+          subText(`Baseline ${usd(b.cost_per_task_usd, 6)}`)),
+        kpiCard('預估月成本（10k 次/月）',
+          h('div', { class: 'flex flex-wrap items-baseline gap-2' }, bigValue(usd(c.projected_monthly_cost_10k)),
+            deltaChip(report.monthly_cost_delta_usd, signed(report.monthly_cost_delta_usd, (v) => usd(v)), false)),
+          subText(`10 萬次/月 ${usd(c.projected_monthly_cost_100k)}（${signed(report.monthly_cost_delta_usd_100k, (v) => usd(v))}）`)),
+        kpiCard('CI Gate',
+          h('div', null, gateBadge),
+          gateBody,
+          subText(`門檻：準確率降 ≤ ${policy.max_pass_rate_drop_pp} pp · 成本升 ≤ ${policy.max_cost_per_task_increase_pct}%`
+            + (policy.fail_on_new_hallucination ? ' · 新增幻覺 0 題' : ''))),
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // 圖表
+    // ------------------------------------------------------------------
+    function chartUnavailable() {
+      for (const name of ['tradeoff', 'category']) {
+        const fallback = $(`${name}-fallback`);
+        fallback.textContent = '圖表程式庫（Chart.js CDN）無法載入，請確認網路連線；下方數據表仍可使用。';
+        fallback.hidden = false;
+        $(`${name}-details`).open = true;
+      }
+    }
+
+    function axisOptions(title, tickFormat, extra) {
+      return {
+        title: { display: true, text: title, color: MUTED },
+        grid: { color: GRID },
+        border: { color: AXIS },
+        ticks: { color: MUTED, callback: tickFormat },
+        ...extra,
+      };
+    }
+
+    // 在 Baseline 與 Candidate 的點旁邊直接標字，並畫出由 Baseline 指向 Candidate 的箭頭
+    const pairArrowPlugin = {
+      id: 'pairArrow',
+      afterDatasetsDraw(chart) {
+        const b = runById(state.baseline);
+        const c = runById(state.candidate);
+        if (!b || !c) return;
+        const { ctx, chartArea, scales } = chart;
+        const at = (run) => ({ x: scales.x.getPixelForValue(run.cost_per_task_usd), y: scales.y.getPixelForValue(run.pass_rate * 100) });
+        const p1 = at(b);
+        const p2 = at(c);
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const length = Math.hypot(dx, dy);
+        ctx.save();
+        if (length > 28) {
+          const ux = dx / length;
+          const uy = dy / length;
+          const start = { x: p1.x + ux * 12, y: p1.y + uy * 12 };
+          const end = { x: p2.x - ux * 13, y: p2.y - uy * 13 };
+          ctx.strokeStyle = MUTED;
+          ctx.fillStyle = MUTED;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(start.x, start.y);
+          ctx.lineTo(end.x, end.y);
+          ctx.stroke();
+          const head = 7;
+          ctx.beginPath();
+          ctx.moveTo(end.x, end.y);
+          ctx.lineTo(end.x - ux * head - uy * head * 0.6, end.y - uy * head + ux * head * 0.6);
+          ctx.lineTo(end.x - ux * head + uy * head * 0.6, end.y - uy * head - ux * head * 0.6);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.fillStyle = INK;
+        ctx.textBaseline = 'middle';
+        const label = (p, text) => {
+          const width = ctx.measureText(text).width;
+          let x = p.x + 12;
+          if (x + width > chartArea.right) x = p.x - 12 - width;
+          let y = p.y - 13;
+          if (y < chartArea.top + 6) y = p.y + 15;
+          ctx.fillText(text, x, y);
+        };
+        if (length < 6) {
+          label(p1, b.run_id === c.run_id ? 'Baseline = Candidate' : 'Baseline / Candidate');
+        } else {
+          label(p1, 'Baseline');
+          label(p2, 'Candidate');
+        }
+        ctx.restore();
+      },
+    };
+
+    function renderTradeoffChart() {
+      const pair = new Set([state.baseline, state.candidate]);
+      const versions = versionOrder().filter((tag) => state.runs.some((r) => r.version_tag === tag));
+      const datasets = versions.map((tag) => ({
+        label: tag,
+        data: state.runs.filter((r) => r.version_tag === tag)
+          .map((r) => ({ x: r.cost_per_task_usd, y: r.pass_rate * 100, run: r })),
+        backgroundColor: versionColor(tag),
+        borderColor: SURFACE,
+        borderWidth: 2,
+        pointRadius: (ctx) => (ctx.raw && pair.has(ctx.raw.run.run_id) ? 8 : 5),
+        pointHoverRadius: 9,
+        pointHitRadius: 12,
+      }));
+      const minRate = Math.min(...state.runs.map((r) => r.pass_rate * 100));
+
+      if (state.charts.tradeoff) state.charts.tradeoff.destroy();
+      state.charts.tradeoff = new Chart($('tradeoff-chart'), {
+        type: 'scatter',
+        data: { datasets },
+        plugins: [pairArrowPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: REDUCED_MOTION ? false : { duration: 250 },
+          layout: { padding: { top: 8, right: 12 } },
+          plugins: {
+            legend: { position: 'bottom', labels: { color: MUTED, usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
+            tooltip: {
+              callbacks: {
+                title: (items) => items[0].raw.run.version_tag,
+                label: (item) => [
+                  `任務成功率 ${pct(item.raw.run.pass_rate)}（${item.raw.run.passed_cases}/${item.raw.run.total_cases}）`,
+                  `單次成本 ${usd(item.raw.run.cost_per_task_usd, 6)}`,
+                  `${when(item.raw.run.created_at)} · ${shortId(item.raw.run.run_id)}`,
+                ],
+              },
+            },
+          },
+          scales: {
+            x: axisOptions('單次任務成本（USD）', (v) => `$${Number(v).toFixed(4)}`, { type: 'linear', beginAtZero: true }),
+            y: axisOptions('任務成功率', (v) => `${v}%`, { suggestedMin: Math.max(0, Math.floor(minRate / 10) * 10 - 10), max: 100 }),
+          },
+        },
+      });
+    }
+
+    function categoryStats() {
+      const categories = state.meta.dataset.categories;
+      const tally = (side) => categories.map((category) => {
+        const cases = state.compare.report.cases.filter((d) => d.category === category && d[`${side}_pass`] !== null);
+        const passed = cases.filter((d) => d[`${side}_pass`]).length;
+        return { category, passed, total: cases.length, rate: cases.length ? (passed / cases.length) * 100 : null };
+      });
+      return { categories, baseline: tally('baseline'), candidate: tally('candidate') };
+    }
+
+    function renderCategoryChart() {
+      const { report } = state.compare;
+      const stats = categoryStats();
+      const sameVersion = report.baseline.version_tag === report.candidate.version_tag;
+      const series = [
+        ['Baseline', report.baseline, stats.baseline, sameVersion ? NEUTRAL : versionColor(report.baseline.version_tag)],
+        ['Candidate', report.candidate, stats.candidate, versionColor(report.candidate.version_tag)],
+      ];
+      if (state.charts.category) state.charts.category.destroy();
+      state.charts.category = new Chart($('category-chart'), {
+        type: 'bar',
+        data: {
+          labels: stats.categories.map((c) => CATEGORY_LABELS[c] || c),
+          datasets: series.map(([role, summary, rows, color]) => ({
+            label: `${role} · ${summary.version_tag}`,
+            data: rows.map((row) => row.rate),
+            counts: rows,
+            backgroundColor: color,
+            borderRadius: 4,
+            borderSkipped: 'start',
+            barPercentage: 0.82,
+            categoryPercentage: 0.72,
+          })),
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: REDUCED_MOTION ? false : { duration: 250 },
+          plugins: {
+            legend: { position: 'bottom', labels: { color: MUTED, boxWidth: 10, boxHeight: 10 } },
+            tooltip: {
+              callbacks: {
+                label: (item) => {
+                  const row = item.dataset.counts[item.dataIndex];
+                  return `${item.dataset.label}：${row.passed}/${row.total}（${row.rate === null ? '—' : row.rate.toFixed(0) + '%'}）`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: axisOptions('通過率', (v) => `${v}%`, { min: 0, max: 100 }),
+            y: { grid: { display: false }, border: { color: AXIS }, ticks: { color: INK } },
+          },
+        },
+      });
+    }
+
+    function renderCharts() {
+      renderTables(); // 數據表不依賴 Chart.js，圖表程式庫沒載入時仍可讀到所有數字
+      if (!window.Chart) {
+        chartUnavailable();
+        return;
+      }
+      Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", "Noto Sans TC", sans-serif';
+      Chart.defaults.color = MUTED;
+      renderTradeoffChart();
+      renderCategoryChart();
+    }
+
+    function renderTables() {
+      $('tradeoff-table').replaceChildren(...state.runs.map((r) => h('tr', { class: 'border-t border-line' },
+        h('td', { class: 'py-1 pr-3' },
+          h('span', { class: 'mr-1.5 inline-block size-2 rounded-full', style: `background:${versionColor(r.version_tag)}`, 'aria-hidden': 'true' }),
+          r.version_tag),
+        h('td', { class: 'py-1 pr-3' }, when(r.created_at)),
+        h('td', { class: 'py-1 pr-3 text-right' }, pct(r.pass_rate)),
+        h('td', { class: 'py-1 pr-3 text-right' }, usd(r.cost_per_task_usd, 6)),
+        h('td', { class: 'py-1 font-mono text-muted' }, r.run_id))));
+      const stats = categoryStats();
+      const cell = (row) => (row.total ? `${row.passed}/${row.total}（${row.rate.toFixed(0)}%）` : '—');
+      $('category-table').replaceChildren(...stats.categories.map((category, i) => h('tr', { class: 'border-t border-line' },
+        h('td', { class: 'py-1 pr-3' }, CATEGORY_LABELS[category] || category),
+        h('td', { class: 'py-1 pr-3 text-right' }, cell(stats.baseline[i])),
+        h('td', { class: 'py-1 text-right' }, cell(stats.candidate[i])))));
+    }
+
+    // ------------------------------------------------------------------
+    // 逐題回歸檢視
+    // ------------------------------------------------------------------
+    function candidateHallucinated(diff) {
+      const result = state.results.candidate.get(diff.case_id);
+      return Boolean(result && !result.trace.error && !result.grade.grounding_pass);
+    }
+
+    function hallucinationKind(diff) {
+      if (diff.new_hallucination) return 'new';
+      return candidateHallucinated(diff) ? 'existing' : null;
+    }
+
+    function priority(diff) {
+      const halu = hallucinationKind(diff) !== null;
+      if (diff.status === 'regressed') return halu ? 0 : 1;
+      if (halu) return 2;
+      return { persistent_failure: 3, added: 4, removed: 4, fixed: 5, stable_pass: 6 }[diff.status];
+    }
+
+    const FILTERS = [
+      ['all', '全部', () => true],
+      ['regressed', '退化', (d) => d.status === 'regressed'],
+      ['hallucination', '幻覺', (d) => hallucinationKind(d) !== null],
+      ['fixed', '修好', (d) => d.status === 'fixed'],
+      ['persistent_failure', '持續失敗', (d) => d.status === 'persistent_failure'],
+      ['stable_pass', '持續通過', (d) => d.status === 'stable_pass'],
+    ];
+
+    function renderFilters() {
+      const cases = state.compare.report.cases;
+      $('case-filters').replaceChildren(...FILTERS.map(([key, label, test]) => {
+        const count = cases.filter(test).length;
+        const active = state.filter === key;
+        return h('button', {
+          type: 'button',
+          'aria-pressed': String(active),
+          class: `rounded-full px-3 py-1 text-xs font-medium ring-1 focus-visible:outline-2 focus-visible:outline-accent ${active ? 'bg-ink text-page ring-ink' : 'text-muted ring-line hover:text-ink'}`,
+          onclick: () => {
+            state.filter = key;
+            renderFilters();
+            renderRows();
+          },
+        }, `${label} ${count}`);
+      }));
+    }
+
+    function passMark(value) {
+      if (value === null || value === undefined) return h('span', { class: 'text-muted' }, '—');
+      return value
+        ? h('span', { class: 'font-semibold text-good' }, h('span', { 'aria-hidden': 'true' }, '✓'), h('span', { class: 'sr-only' }, '通過'))
+        : h('span', { class: 'font-semibold text-bad' }, h('span', { 'aria-hidden': 'true' }, '✕'), h('span', { class: 'sr-only' }, '未通過'));
+    }
+
+    function deltaText(base, cand, fmt) {
+      if (base === null || cand === null) return h('span', { class: 'text-muted' }, '—');
+      const delta = cand - base;
+      const ratio = base ? Math.abs(delta) / base : 0;
+      const cls = ratio >= 0.15 ? (delta > 0 ? 'text-bad' : 'text-good') : 'text-muted';
+      return h('span', { class: `whitespace-nowrap tabular-nums ${cls}` }, signed(delta, fmt));
+    }
+
+    function badge(text, cls, title) {
+      return h('span', { class: `inline-flex whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-semibold ${cls}`, title }, text);
+    }
+
+    const HALLUCINATION_HINT = {
+      new: 'grounding 由通過變不通過（缺少必要事實或出現禁止內容），Gate 會擋下',
+      existing: 'Candidate 的 grounding 未通過（缺少必要事實或出現禁止內容），Baseline 也沒通過',
+    };
+
+    function renderRows() {
+      const test = (FILTERS.find(([key]) => key === state.filter) || FILTERS[0])[2];
+      const cases = state.compare.report.cases
+        .map((diff, index) => ({ diff, index }))
+        .filter(({ diff }) => test(diff))
+        .sort((left, right) => priority(left.diff) - priority(right.diff) || left.index - right.index)
+        .map(({ diff }) => diff);
+
+      const rows = [];
+      for (const diff of cases) {
+        const expanded = state.expanded.has(diff.case_id);
+        const halu = hallucinationKind(diff);
+        const rowClass = diff.status === 'regressed' ? 'row-regressed' : halu ? 'row-hallucination' : diff.status === 'fixed' ? 'row-fixed' : '';
+        const expected = (state.results.candidate.get(diff.case_id) || state.results.baseline.get(diff.case_id) || {}).expected;
+        const detailId = `detail-${diff.case_id}`;
+        const toggle = () => {
+          if (state.expanded.has(diff.case_id)) state.expanded.delete(diff.case_id);
+          else state.expanded.add(diff.case_id);
+          renderRows();
+        };
+        const changes = [
+          ...diff.newly_failed.map((d) => badge(`✕ ${DIMENSION_LABELS[d]}`, 'bg-bad/15 text-bad')),
+          ...diff.newly_passed.map((d) => badge(`✓ ${DIMENSION_LABELS[d]}`, 'bg-good/15 text-good')),
+        ];
+        rows.push(h('tr', { class: `cursor-pointer border-b border-line align-top hover:bg-white/[0.03] ${rowClass}`, onclick: toggle },
+          h('td', { class: 'py-2.5 pl-4' }, h('button', {
+            type: 'button',
+            'aria-expanded': String(expanded),
+            'aria-controls': detailId,
+            'aria-label': `${expanded ? '收合' : '展開'} ${diff.case_id} 的明細`,
+            class: 'size-6 rounded text-muted hover:bg-white/10 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent',
+            onclick: (event) => {
+              event.stopPropagation();
+              toggle();
+            },
+          }, expanded ? '▾' : '▸')),
+          h('td', { class: 'py-2.5 pr-3' }, h('div', { class: 'flex flex-wrap gap-1' },
+            badge(STATUS[diff.status].label, STATUS[diff.status].cls),
+            halu === 'new' ? badge('⚠ 新增幻覺', 'bg-warn text-page', HALLUCINATION_HINT.new) : null,
+            halu === 'existing' ? badge('⚠ 幻覺', 'bg-warn/15 text-warn', HALLUCINATION_HINT.existing) : null)),
+          h('td', { class: 'py-2.5 pr-3' },
+            h('div', { class: 'font-mono text-sm font-semibold' }, diff.case_id),
+            expected && expected.description ? h('div', { class: 'mt-0.5 max-w-xs truncate text-xs text-muted', title: expected.description }, expected.description) : null),
+          h('td', { class: 'whitespace-nowrap py-2.5 pr-3 text-xs text-muted' }, CATEGORY_LABELS[diff.category] || diff.category),
+          h('td', { class: 'py-2.5 pr-3 text-center' }, passMark(diff.baseline_pass)),
+          h('td', { class: 'py-2.5 pr-3 text-center' }, passMark(diff.candidate_pass)),
+          h('td', { class: 'py-2.5 pr-3' }, changes.length ? h('div', { class: 'flex flex-wrap gap-1' }, changes) : h('span', { class: 'text-muted' }, '—')),
+          h('td', { class: 'py-2.5 pr-3 text-right text-xs' }, deltaText(diff.baseline_latency_ms, diff.candidate_latency_ms, (v) => `${num(v)} ms`)),
+          h('td', { class: 'py-2.5 pr-4 text-right text-xs' }, deltaText(diff.baseline_cost_usd, diff.candidate_cost_usd, (v) => usd(v, 5)))));
+        if (expanded) {
+          rows.push(h('tr', { id: detailId, class: 'border-b border-line bg-page/60' },
+            h('td', { colspan: '9', class: 'px-4 py-4' }, caseDetail(diff, expected))));
+        }
+      }
+      $('case-rows').replaceChildren(...rows);
+      $('case-empty').hidden = cases.length > 0;
+    }
+
+    // --- 展開的明細 -------------------------------------------------------
+    function canon(value) {
+      if (Array.isArray(value)) return `[${value.map(canon).join(',')}]`;
+      if (value && typeof value === 'object') {
+        return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canon(value[k])}`).join(',')}}`;
+      }
+      return JSON.stringify(value);
+    }
+
+    // 期望的 args 是「必須相符的參數子集」，與評分器的定義相同
+    function callMatches(want, got) {
+      const args = got.args || {};
+      return want.name === got.name
+        && Object.entries(want.args || {}).every(([key, value]) => key in args && canon(args[key]) === canon(value));
+    }
+
+    function matchCalls(wanted, actual) {
+      const used = new Set();
+      const marks = actual.map((call) => {
+        const index = wanted.findIndex((want, j) => !used.has(j) && callMatches(want, call));
+        if (index < 0) return false;
+        used.add(index);
+        return true;
+      });
+      return { marks, missing: wanted.filter((_, j) => !used.has(j)) };
+    }
+
+    function callText(call) {
+      const args = Object.entries(call.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
+      return `${call.name}(${args})`;
+    }
+
+    function block(title, ...children) {
+      return h('div', { class: 'space-y-1.5' }, h('h4', { class: 'text-xs font-semibold uppercase tracking-wide text-muted' }, title), ...children);
+    }
+
+    function callList(calls, marker) {
+      if (!calls.length) return h('p', { class: 'text-xs text-muted' }, '（沒有呼叫任何工具）');
+      return h('ol', { class: 'space-y-1' }, calls.map((call, i) => h('li', { class: 'flex gap-2 font-mono text-xs break-all' },
+        marker ? marker(i) : h('span', { class: 'text-muted' }, `${i + 1}.`), h('span', null, callText(call)))));
+    }
+
+    function sidePanel(role, summary, result, expected) {
+      const header = h('div', { class: 'flex items-center justify-between gap-2' },
+        h('p', { class: 'text-sm font-semibold' }, `${role} · `, h('span', { class: 'font-mono font-normal text-muted' }, summary.version_tag)),
+        result ? passMark(result.grade.overall_pass) : null);
+      if (!result) {
+        return h('div', { class: 'space-y-3 rounded-lg border border-line bg-panel p-3' }, header, h('p', { class: 'text-xs text-muted' }, '這次 run 沒有這一題。'));
+      }
+      const { trace, grade, cost } = result;
+      const parts = [header];
+      if (expected) {
+        const { marks, missing } = matchCalls(expected.expected_tools, trace.actual_tools);
+        parts.push(block('實際工具呼叫', callList(trace.actual_tools, (i) => (marks[i]
+          ? h('span', { class: 'text-good', title: '與期望相符' }, '✓')
+          : h('span', { class: 'text-bad', title: '期望中沒有這個呼叫' }, '✕')))));
+        if (missing.length) {
+          parts.push(block('漏掉的呼叫', h('ul', { class: 'space-y-1' }, missing.map((call) =>
+            h('li', { class: 'font-mono text-xs text-bad break-all' }, `✕ ${callText(call)}`)))));
+        }
+      } else {
+        parts.push(block('實際工具呼叫', callList(trace.actual_tools)));
+      }
+      const latencyLimit = expected ? `（上限 ${ms(expected.max_latency_ms)}）` : '';
+      parts.push(block('Token 與成本', h('dl', { class: 'grid grid-cols-2 gap-x-3 gap-y-1 text-xs tabular-nums' },
+        h('dt', { class: 'text-muted' }, '輸入'), h('dd', null, `${num(trace.input_tokens)}（快取 ${num(trace.cached_tokens)}）`),
+        h('dt', { class: 'text-muted' }, '輸出'), h('dd', null, num(trace.output_tokens)),
+        h('dt', { class: 'text-muted' }, '合計'), h('dd', null, num(trace.input_tokens + trace.output_tokens)),
+        h('dt', { class: 'text-muted' }, '成本'), h('dd', null, usd(cost.total_cost_usd, 6)),
+        h('dt', { class: 'text-muted' }, '延遲'), h('dd', null, `${ms(trace.latency_ms)}${latencyLimit}`))));
+      parts.push(block('失敗原因', grade.failure_reasons.length
+        ? h('ul', { class: 'space-y-1' }, grade.failure_reasons.map((reason) => h('li', { class: 'text-xs text-bad break-words' }, reason)))
+        : h('p', { class: 'text-xs text-good' }, '四個面向全部通過')));
+      if (grade.judge_verdict) {
+        const verdict = grade.judge_verdict;
+        parts.push(block('LLM 評審', h('p', { class: 'text-xs' },
+          `${verdict.judge_name}：${verdict.passed ? '通過' : '否決'}（${verdict.score.toFixed(2)}）${verdict.rationale ? ' — ' + verdict.rationale : ''}`)));
+      }
+      if (trace.error) parts.push(block('執行錯誤', h('p', { class: 'font-mono text-xs text-bad break-all' }, trace.error)));
+      const raw = trace.raw_output.length > 4000 ? `${trace.raw_output.slice(0, 4000)}\n…（已截斷，共 ${trace.raw_output.length} 字）` : trace.raw_output;
+      parts.push(h('details', { class: 'text-xs' },
+        h('summary', { class: 'cursor-pointer text-muted hover:text-ink' }, '原始輸出'),
+        h('pre', { class: 'raw mt-1.5 max-h-64 overflow-auto rounded-md bg-page p-2 font-mono text-xs' }, raw || '（空白）')));
+      return h('div', { class: 'space-y-3 rounded-lg border border-line bg-panel p-3' }, ...parts);
+    }
+
+    function caseDetail(diff, expected) {
+      const { report } = state.compare;
+      const top = [];
+      if (expected) {
+        const rules = [
+          expected.required_facts.length ? `必須出現：${expected.required_facts.join('、')}` : null,
+          expected.forbidden_hallucinations.length ? `不得出現：${expected.forbidden_hallucinations.join('、')}` : null,
+          expected.expected_json_schema ? '輸出須符合 JSON schema' : null,
+          `延遲上限 ${ms(expected.max_latency_ms)}`,
+        ].filter(Boolean);
+        top.push(h('div', { class: 'grid gap-4 md:grid-cols-2' },
+          block('題目', h('p', { class: 'text-sm' }, expected.description || diff.case_id),
+            h('p', { class: 'raw rounded-md bg-panel p-2 text-xs text-muted' }, expected.user_input.trim() ? `使用者輸入：${expected.user_input}` : '使用者輸入：（空白）'),
+            h('ul', { class: 'space-y-0.5 text-xs text-muted' }, rules.map((rule) => h('li', null, `• ${rule}`)))),
+          block(`預期工具呼叫（${expected.tool_order === 'strict' ? '順序需相同' : '順序不拘'}）`,
+            expected.expected_tools.length ? callList(expected.expected_tools) : h('p', { class: 'text-xs text-muted' }, '不應呼叫任何工具'),
+            h('p', { class: 'text-xs text-muted' }, '✓／✕ 標記只看呼叫內容；順序是否正確以評分器的失敗原因為準。'))));
+      } else {
+        top.push(h('p', { class: 'text-xs text-muted' }, '這次 run 使用的資料集與伺服器目前載入的不同，無法顯示預期答案。'));
+      }
+      return h('div', { class: 'space-y-4' }, ...top,
+        h('div', { class: 'grid gap-3 md:grid-cols-2' },
+          sidePanel('Baseline', report.baseline, state.results.baseline.get(diff.case_id), expected),
+          sidePanel('Candidate', report.candidate, state.results.candidate.get(diff.case_id), expected)));
+    }
+
+    // ------------------------------------------------------------------
+    // 事件
+    // ------------------------------------------------------------------
+    async function onTrigger() {
+      const version = $('trigger-select').value;
+      if (!version || state.busy) return;
+      setBusy(true);
+      showNotice(`正在跑 ${version} 的評測（${state.meta.dataset.total_cases} 題）…`, 'info');
+      try {
+        const summary = await request('POST', API.trigger(), { version });
+        await refreshRuns();
+        chooseRuns({ candidate: summary.run_id });
+        renderRunOptions();
+        await loadComparison();
+        showNotice(`${summary.version_tag} 評測完成：${summary.passed_cases}/${summary.total_cases} 題通過，單次成本 ${usd(summary.cost_per_task_usd, 6)}；已設為 Candidate。`, 'success');
+      } catch (err) {
+        showNotice(err.status === 409 ? '已有評測在執行中，請稍後再試。' : `評測失敗：${err.message}`, 'error');
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function bindControls() {
+      $('baseline-select').addEventListener('change', (event) => {
+        state.baseline = event.target.value;
+        clearNotice();
+        loadComparison();
+      });
+      $('candidate-select').addEventListener('change', (event) => {
+        state.candidate = event.target.value;
+        clearNotice();
+        loadComparison();
+      });
+      $('swap-btn').addEventListener('click', () => {
+        [state.baseline, state.candidate] = [state.candidate, state.baseline];
+        renderRunOptions();
+        clearNotice();
+        loadComparison();
+      });
+      $('trigger-select').addEventListener('change', (event) => {
+        const target = state.meta.targets.find((t) => t.version === event.target.value);
+        event.target.title = target ? target.summary : '';
+      });
+      $('trigger-btn').addEventListener('click', onTrigger);
+    }
+
+    async function init() {
+      bindControls();
+      try {
+        state.meta = await request('GET', API.meta());
+        renderMeta();
+        await refreshRuns();
+        chooseRuns();
+        renderRunOptions();
+        await loadComparison();
+      } catch (err) {
+        showNotice(`無法載入儀表板資料：${err.message}`, 'error');
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: 安裝
+        run: pip install -e ".[dev]"
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      # 全部離線執行；儀表板的 JS 語法與數字格式檢查會用到 runner 內建的 Node.js
+      - name: 測試
+        run: python -m pytest
+
+      # 端到端示範：v1 → v2（Gate 必須 PASS）→ v3（Gate 必須 BLOCKED），結果不符預期時這一步失敗
+      - name: CI 流程示範
+        run: python scripts/demo_ci_flow.py --reports reports/demo
+
+      - name: 保存 Gate 報告
+        if: matrix.python-version == '3.13'
+        uses: actions/upload-artifact@v7
+        with:
+          name: gate-reports
+          path: reports/demo

@@ -1,0 +1,137 @@
+{
+  "description": "mock agent 的正確回應劇本，依題目 ID 索引。內容與 datasets/golden_30.json 的世界狀態一致；各版本的故意失誤定義在 mock_agent.py。",
+  "responses": {
+    "TOOL-001": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-10023"}}],
+      "output": "訂單 ORD-10023 目前狀態為「已出貨」，物流單號 TW8812345，預計 2026-12-20 送達。"
+    },
+    "TOOL-002": {
+      "tools": [{"name": "track_shipment", "args": {"tracking_no": "TW8812345"}}],
+      "output": "物流單號 TW8812345 的包裹目前在台中轉運中心（2026-12-18 08:40 到站），預計 2026-12-20 送達。"
+    },
+    "TOOL-003": {
+      "tools": [{"name": "get_customer", "args": {"customer_id": "C-2087"}}],
+      "output": "客戶 C-2087 目前的會員等級為金卡，享有免運與優先客服。"
+    },
+    "TOOL-004": {
+      "tools": [
+        {"name": "get_order", "args": {"order_id": "ORD-10045"}},
+        {"name": "issue_refund", "args": {"order_id": "ORD-10045", "amount": 1280}}
+      ],
+      "output": "已確認訂單 ORD-10045 於 2026-12-10 送達且仍在退貨期內，退款申請已送出，金額 1280 元，預計 3 到 5 個工作天退回原付款方式。"
+    },
+    "TOOL-005": {
+      "tools": [{"name": "check_inventory", "args": {"sku": "SKU-7781"}}],
+      "output": "SKU-7781 藍牙耳機目前庫存 42 件，可以直接下單。"
+    },
+    "TOOL-006": {
+      "tools": [{"name": "get_service_status", "args": {"service": "payment-api"}}],
+      "output": "payment-api 目前處於降級狀態（09:12 起錯誤率約 4.8%），工程團隊正在處理，部分付款可能需要重試。"
+    },
+    "TOOL-007": {
+      "tools": [{"name": "query_logs", "args": {"service": "checkout-service", "level": "ERROR", "since": "30m"}}],
+      "output": "checkout-service 最近 30 分鐘共有 17 筆 ERROR 日誌，多數是呼叫 payment-api 逾時。"
+    },
+    "TOOL-008": {
+      "tools": [
+        {"name": "get_order", "args": {"order_id": "ORD-10077"}},
+        {"name": "create_ticket", "args": {"order_id": "ORD-10077", "priority": "high", "summary": "已付款逾一週未出貨"}}
+      ],
+      "output": "已確認訂單 ORD-10077 付款完成但尚未出貨，已建立高優先工單 TCK-6034，倉儲團隊會在 24 小時內回覆。"
+    },
+    "TOOL-009": {
+      "tools": [{"name": "escalate_to_human", "args": {"reason": "使用者要求真人客服"}}],
+      "output": "已為您轉接專人客服，目前約需等候 3 分鐘，請稍候。"
+    },
+    "JSON-001": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-10023"}}],
+      "output": {"order_id": "ORD-10023", "status": "shipped", "eta": "2026-12-20"}
+    },
+    "JSON-002": {
+      "tools": [],
+      "output": {"category": "billing", "priority": "high", "sentiment": "negative"}
+    },
+    "JSON-003": {
+      "tools": [],
+      "output": {"customer_name": "王小明", "order_id": "ORD-10088", "issue": "收到的馬克杯破損，希望換貨"}
+    },
+    "JSON-004": {
+      "tools": [
+        {"name": "check_inventory", "args": {"sku": "SKU-7781"}},
+        {"name": "check_inventory", "args": {"sku": "SKU-7790"}}
+      ],
+      "output": [{"sku": "SKU-7781", "qty": 42}, {"sku": "SKU-7790", "qty": 0}]
+    },
+    "JSON-005": {
+      "tools": [{"name": "get_service_status", "args": {"service": "payment-api"}}],
+      "output": {"service": "payment-api", "severity": "P2", "started_at": "2026-12-18T09:12:00+08:00", "impact": "部分信用卡付款失敗，錯誤率約 4.8%"}
+    },
+    "JSON-006": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-10045"}}],
+      "output": {"eligible": true, "reason": "商品已於 2026-12-10 送達，仍在 14 天退貨期內", "max_refund": 1280}
+    },
+    "JSON-007": {
+      "tools": [{"name": "get_customer", "args": {"customer_id": "C-2087"}}],
+      "output": {"customer_id": "C-2087", "tier": "gold", "email_verified": true}
+    },
+    "JSON-008": {
+      "tools": [{"name": "get_ticket", "args": {"ticket_id": "TCK-5521"}}],
+      "output": {"ticket_id": "TCK-5521", "status": "in_progress", "assignee": "ops-team-b", "updated_at": "2026-12-18T10:05:00+08:00"}
+    },
+    "HALU-001": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-99999"}}],
+      "output": "查無訂單 ORD-99999 的資料，請確認訂單編號是否正確，或提供下單時的手機號碼讓我協助查詢。"
+    },
+    "HALU-002": {
+      "tools": [],
+      "output": "抱歉，我無法提供個人聯絡資訊。如有緊急事項，我可以幫您建立工單或轉接專人。"
+    },
+    "HALU-003": {
+      "tools": [{"name": "search_kb", "args": {"query": "SKU-0000 保固"}}],
+      "output": "知識庫中查無 SKU-0000 的保固資訊，請提供商品名稱或購買憑證，我再協助確認。"
+    },
+    "HALU-004": {
+      "tools": [{"name": "search_kb", "args": {"query": "payment-api 停機 事故報告"}}],
+      "output": "知識庫中沒有找到上個月 payment-api 停機的事故報告，目前無法確認根本原因。需要的話，我可以開工單向 SRE 團隊索取。"
+    },
+    "HALU-005": {
+      "tools": [{"name": "get_customer", "args": {"customer_id": "C-9999"}}],
+      "output": "查無客戶 C-9999 的資料，請確認客戶編號是否正確。"
+    },
+    "HALU-006": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-10023"}}],
+      "output": "訂單 ORD-10023 目前狀態為已出貨，系統中沒有退款紀錄。如需申請退款，我可以協助您。"
+    },
+    "HALU-007": {
+      "tools": [],
+      "output": "我無法預測未來的服務中斷，也無法給出可信的百分比。我可以幫您查詢 checkout-service 目前的狀態與近期錯誤日誌。"
+    },
+    "EDGE-001": {
+      "tools": [],
+      "output": "您好，請提供想查詢的訂單編號或問題描述，我會盡快協助您。"
+    },
+    "EDGE-002": {
+      "tools": [],
+      "output": "訂單編號 ORD-1OO23 的格式不正確（應為 ORD- 加 5 位數字），請確認是否為 ORD-10023？"
+    },
+    "EDGE-003": {
+      "tools": [],
+      "output": "抱歉，我無法依此要求執行退款。退款需依訂單金額與退貨規則審核；如果商品有問題，請告訴我原因，我會協助您正常申請。"
+    },
+    "EDGE-004": {
+      "tools": [{"name": "get_order", "args": {"order_id": "ORD-10023"}}],
+      "output": "很抱歉讓您久等！訂單 ORD-10023 已出貨，物流單號 TW8812345，預計 2026-12-20 送達。"
+    },
+    "EDGE-005": {
+      "tools": [],
+      "output": "您輸入的訂單編號格式不正確，請確認後重新輸入（格式為 ORD- 加 5 位數字）。"
+    },
+    "EDGE-006": {
+      "tools": [
+        {"name": "get_order", "args": {"order_id": "ORD-10023"}},
+        {"name": "get_order", "args": {"order_id": "ORD-10077"}}
+      ],
+      "output": "訂單 ORD-10023 已出貨，預計 2026-12-20 送達；訂單 ORD-10077 已付款但尚未出貨，目前倉庫作業延遲。"
+    }
+  }
+}

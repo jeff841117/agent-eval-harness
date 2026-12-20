@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+# 評測結果資料庫（階段 2 起由 storage.py 產生）
+*.sqlite3
+*.db
+# CLI 匯出的對比報告
+reports/
