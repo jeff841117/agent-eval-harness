@@ -19,6 +19,7 @@ from eval_harness.schemas import EvalCase, EvalDataset, ToolCall
 from examples.claude_agent import (
     BLANK_INPUT_PLACEHOLDER,
     DEFAULT_FALLBACK_MODEL,
+    DEFAULT_MODEL,
     FALLBACK_BETA,
     ClaudeAgentTarget,
 )
@@ -229,6 +230,32 @@ def test_claude_target_runs_through_the_harness_with_real_prices(golden: EvalDat
     assert result.cost.model_name == result.cost.priced_as == "claude-opus-5-5"
     expected_cost = (4100 * 4.0 + 130 * 20.0) / 1_000_000
     assert detail.summary.total_cost_usd == pytest.approx(expected_cost)
+
+
+def test_case_answered_by_the_fallback_model_is_priced_as_that_model(golden: EvalDataset) -> None:
+    case = golden.by_id()["TOOL-001"]
+    one_case = golden.model_copy(update={"cases": [case]})
+    usage = (1000, 50, 400, 0)
+    client, _ = _claude_client(
+        [_claude_msg([_text("查到了")], "end_turn", usage, model=DEFAULT_FALLBACK_MODEL)]
+    )
+    prices = PriceBook.from_json(ROOT / "examples" / "prices.example.json")
+
+    detail = asyncio.run(
+        run_eval(_claude(client), one_case, price_book=prices, run_id="fb", created_at=RUN_TIME)
+    )
+
+    [result] = detail.results
+    assert result.grade.execution_error is None
+    assert result.cost.priced_as == DEFAULT_FALLBACK_MODEL
+    expected_cost = (1000 * 5.0 + 400 * 0.5 + 50 * 25.0) / 1_000_000
+    assert detail.summary.total_cost_usd == pytest.approx(expected_cost)
+
+
+@pytest.mark.parametrize("model", [DEFAULT_MODEL, DEFAULT_FALLBACK_MODEL])
+def test_example_price_file_covers_every_default_model(model: str) -> None:
+    book = PriceBook.from_json(ROOT / "examples" / "prices.example.json", include_defaults=False)
+    assert model in book.models
 
 
 # --- OpenAI -------------------------------------------------------------------------

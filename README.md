@@ -328,7 +328,7 @@ python -m eval_harness.cli gate --baseline latest:v1_baseline --candidate latest
 - **token 換算。** Anthropic 的 `usage.input_tokens` 不含快取，換算時加上 `cache_read_input_tokens` 與 `cache_creation_input_tokens`，才是 harness 的 `input_tokens`；`cached_tokens` 取 `cache_read_input_tokens`。
 - **拒答備援預設開啟。** 使用 server-side fallbacks，備援模型是 `claude-opus-4-8`。
   - 實際回答的模型（`response.model`）會記進 trace，並以它的費率計價。
-  - 請從 [官方價格頁](https://platform.claude.com/docs/en/about-claude/pricing) 把備援模型的價格補進費率檔，否則備援回答的題目會記為「計價失敗」。
+  - 範例費率檔已含主模型與這個備援模型的價格。換成其他模型時，請從 [官方價格頁](https://platform.claude.com/docs/en/about-claude/pricing) 補進費率檔，否則備援回答的題目會記為「計價失敗」。
   - 想完全只評測單一模型，可以設 `fallback_model=None`。
 - **Opus 5.5 的設定。** 不使用強制 `tool_choice`（Claude Opus 5.5 會回 400），effort 明確設定。
 
@@ -356,7 +356,8 @@ target = OpenAIAgentTarget(
 
 ```json
 {
-  "claude-opus-5-5": {"input_per_mtok": 4.0, "output_per_mtok": 20.0, "cached_input_per_mtok": 0.2}
+  "claude-opus-5-5": {"input_per_mtok": 4.0, "output_per_mtok": 20.0, "cached_input_per_mtok": 0.2},
+  "claude-opus-4-8": {"input_per_mtok": 5.0, "output_per_mtok": 25.0, "cached_input_per_mtok": 0.5}
 }
 ```
 
